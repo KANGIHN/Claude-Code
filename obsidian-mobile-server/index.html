@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Obsidian Mobile Manager</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #1e1e2e; --surface: #2a2a3d; --surface2: #313145;
+    --border: #44445a; --text: #cdd6f4; --muted: #7f849c;
+    --accent: #cba6f7; --accent2: #89b4fa; --green: #a6e3a1;
+    --red: #f38ba8; --yellow: #f9e2af;
+    --radius: 10px; --header-h: 56px;
+  }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 15px; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* Header */
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 12px; height: var(--header-h); display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .logo { font-size: 20px; }
+  .breadcrumb { flex: 1; overflow: hidden; }
+  .breadcrumb-inner { display: flex; align-items: center; gap: 4px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .breadcrumb-inner::-webkit-scrollbar { display: none; }
+  .crumb { color: var(--accent2); font-size: 13px; cursor: pointer; padding: 4px 6px; border-radius: 6px; flex-shrink: 0; }
+  .crumb:hover { background: var(--surface2); }
+  .crumb.active { color: var(--text); cursor: default; }
+  .crumb-sep { color: var(--muted); font-size: 12px; }
+
+  /* Toolbar */
+  .toolbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 8px 12px; display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+  .btn { background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 7px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: background .15s; white-space: nowrap; }
+  .btn:hover { background: var(--border); }
+  .btn.primary { background: var(--accent); color: #1e1e2e; border-color: var(--accent); font-weight: 600; }
+  .btn.primary:hover { opacity: .85; }
+  .btn.danger { border-color: var(--red); color: var(--red); }
+  .btn.danger:hover { background: rgba(243,139,168,.15); }
+
+  /* File list */
+  #file-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+  .file-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius); cursor: pointer; border: 1px solid transparent; transition: background .1s; user-select: none; }
+  .file-item:hover { background: var(--surface2); }
+  .file-item.selected { background: var(--surface2); border-color: var(--accent); }
+  .file-icon { font-size: 18px; flex-shrink: 0; width: 24px; text-align: center; }
+  .file-info { flex: 1; min-width: 0; }
+  .file-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .file-actions { display: flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+  .file-item:hover .file-actions, .file-item.selected .file-actions { opacity: 1; }
+  .icon-btn { background: none; border: none; color: var(--muted); font-size: 16px; cursor: pointer; padding: 4px; border-radius: 6px; line-height: 1; }
+  .icon-btn:hover { background: var(--border); color: var(--text); }
+  .icon-btn.del:hover { color: var(--red); }
+  .empty-state { text-align: center; padding: 60px 20px; color: var(--muted); }
+  .empty-state .big { font-size: 48px; margin-bottom: 12px; }
+
+  /* Editor panel */
+  #editor-panel { display: none; flex-direction: column; position: fixed; inset: 0; background: var(--bg); z-index: 100; }
+  #editor-panel.open { display: flex; }
+  .editor-header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 12px; height: var(--header-h); display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .editor-title { flex: 1; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #editor { flex: 1; background: var(--surface); color: var(--text); border: none; padding: 16px; font-size: 15px; font-family: 'Menlo', 'Monaco', 'Courier New', monospace; line-height: 1.6; resize: none; outline: none; overflow-y: auto; }
+  .editor-footer { background: var(--surface); border-top: 1px solid var(--border); padding: 10px 12px; display: flex; gap: 8px; flex-shrink: 0; }
+
+  /* Preview panel */
+  #preview-panel { display: none; flex-direction: column; position: fixed; inset: 0; background: var(--bg); z-index: 100; }
+  #preview-panel.open { display: flex; }
+  .preview-header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 12px; height: var(--header-h); display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .preview-title { flex: 1; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #preview-content { flex: 1; overflow-y: auto; padding: 20px 16px; max-width: 800px; margin: 0 auto; width: 100%; }
+  #preview-content h1, #preview-content h2, #preview-content h3 { color: var(--accent); margin: 1em 0 .5em; }
+  #preview-content p { margin-bottom: .8em; line-height: 1.7; }
+  #preview-content code { background: var(--surface2); padding: 2px 6px; border-radius: 4px; font-size: 13px; }
+  #preview-content pre { background: var(--surface2); padding: 12px; border-radius: 8px; overflow-x: auto; margin-bottom: .8em; }
+  #preview-content pre code { background: none; padding: 0; }
+  #preview-content blockquote { border-left: 3px solid var(--accent); padding-left: 12px; color: var(--muted); margin-bottom: .8em; }
+  #preview-content ul, #preview-content ol { padding-left: 20px; margin-bottom: .8em; }
+  #preview-content li { margin-bottom: .3em; line-height: 1.6; }
+  #preview-content a { color: var(--accent2); }
+  #preview-content table { border-collapse: collapse; width: 100%; margin-bottom: .8em; }
+  #preview-content th, #preview-content td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+  #preview-content th { background: var(--surface2); }
+  #preview-content hr { border: none; border-top: 1px solid var(--border); margin: 1.5em 0; }
+  #preview-content .task-item { list-style: none; margin-left: -20px; }
+
+  /* Modal */
+  .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 200; align-items: center; justify-content: center; padding: 16px; }
+  .modal-overlay.open { display: flex; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; width: 100%; max-width: 400px; }
+  .modal h3 { margin-bottom: 14px; }
+  .modal input { width: 100%; background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 10px 12px; border-radius: 8px; font-size: 15px; margin-bottom: 14px; outline: none; }
+  .modal input:focus { border-color: var(--accent); }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 10px 18px; border-radius: 10px; font-size: 13px; z-index: 300; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="logo">📓</span>
+  <div class="breadcrumb">
+    <div class="breadcrumb-inner" id="breadcrumb"></div>
+  </div>
+</header>
+
+<div class="toolbar">
+  <button class="btn primary" onclick="showNewFileModal()">✚ 새 파일</button>
+  <button class="btn" onclick="showNewFolderModal()">📁 새 폴더</button>
+  <button class="btn" onclick="loadDirectory(currentPath)">↺ 새로고침</button>
+</div>
+
+<div id="file-list"></div>
+
+<!-- Editor Panel -->
+<div id="editor-panel">
+  <div class="editor-header">
+    <button class="btn" onclick="closeEditor(false)">← 뒤로</button>
+    <span class="editor-title" id="editor-title"></span>
+    <button class="btn" onclick="togglePreview()">👁 미리보기</button>
+  </div>
+  <textarea id="editor" placeholder="여기에 내용을 입력하세요..."></textarea>
+  <div class="editor-footer">
+    <button class="btn primary" onclick="saveFile()">💾 저장</button>
+    <button class="btn" onclick="closeEditor(false)">취소</button>
+  </div>
+</div>
+
+<!-- Preview Panel -->
+<div id="preview-panel">
+  <div class="preview-header">
+    <button class="btn" onclick="closePreview()">← 편집으로</button>
+    <span class="preview-title" id="preview-title"></span>
+  </div>
+  <div id="preview-content"></div>
+</div>
+
+<!-- New File Modal -->
+<div class="modal-overlay" id="newFileModal">
+  <div class="modal">
+    <h3>새 파일 만들기</h3>
+    <input type="text" id="newFileName" placeholder="파일명 (예: note.md)" onkeydown="if(event.key==='Enter')createFile()">
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('newFileModal')">취소</button>
+      <button class="btn primary" onclick="createFile()">만들기</button>
+    </div>
+  </div>
+</div>
+
+<!-- New Folder Modal -->
+<div class="modal-overlay" id="newFolderModal">
+  <div class="modal">
+    <h3>새 폴더 만들기</h3>
+    <input type="text" id="newFolderName" placeholder="폴더명" onkeydown="if(event.key==='Enter')createFolder()">
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('newFolderModal')">취소</button>
+      <button class="btn primary" onclick="createFolder()">만들기</button>
+    </div>
+  </div>
+</div>
+
+<!-- Rename Modal -->
+<div class="modal-overlay" id="renameModal">
+  <div class="modal">
+    <h3>이름 변경</h3>
+    <input type="text" id="renameInput" placeholder="새 이름" onkeydown="if(event.key==='Enter')doRename()">
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('renameModal')">취소</button>
+      <button class="btn primary" onclick="doRename()">변경</button>
+    </div>
+  </div>
+</div>
+
+<!-- Delete Confirm Modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <h3>삭제 확인</h3>
+    <p style="margin-bottom:14px;color:var(--muted)" id="deleteMsg"></p>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('deleteModal')">취소</button>
+      <button class="btn danger" onclick="doDelete()">삭제</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let currentPath = '';
+let editingPath = null;
+let renamingPath = null;
+let deletingPath = null;
+
+async function api(method, endpoint, body) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(endpoint, opts);
+  return res.json();
+}
+
+async function loadDirectory(dirPath) {
+  currentPath = dirPath || '';
+  updateBreadcrumb();
+  const data = await api('GET', `/api/list?path=${encodeURIComponent(currentPath)}`);
+  const list = document.getElementById('file-list');
+  if (data.error) { list.innerHTML = `<div class="empty-state"><div class="big">⚠️</div><p>${data.error}</p></div>`; return; }
+  if (!data.items.length) {
+    list.innerHTML = '<div class="empty-state"><div class="big">📂</div><p>폴더가 비어 있습니다</p></div>';
+    return;
+  }
+  list.innerHTML = data.items.map(item => `
+    <div class="file-item" onclick="handleItemClick('${esc(item.path)}', ${item.isDirectory})">
+      <span class="file-icon">${item.isDirectory ? '📁' : getFileIcon(item.name)}</span>
+      <div class="file-info">
+        <div class="file-name">${esc(item.name)}</div>
+        <div class="file-meta">${item.isDirectory ? '폴더' : formatSize(item.size)} · ${formatDate(item.modified)}</div>
+      </div>
+      <div class="file-actions">
+        <button class="icon-btn" title="이름 변경" onclick="event.stopPropagation();showRenameModal('${esc(item.path)}', '${esc(item.name)}')">✏️</button>
+        <button class="icon-btn del" title="삭제" onclick="event.stopPropagation();showDeleteModal('${esc(item.path)}', '${esc(item.name)}', ${item.isDirectory})">🗑️</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function handleItemClick(itemPath, isDir) {
+  if (isDir) {
+    loadDirectory(itemPath);
+  } else {
+    openEditor(itemPath);
+  }
+}
+
+async function openEditor(filePath) {
+  const data = await api('GET', `/api/file?path=${encodeURIComponent(filePath)}`);
+  if (data.error) { showToast('파일을 열 수 없습니다: ' + data.error); return; }
+  editingPath = filePath;
+  document.getElementById('editor').value = data.content;
+  document.getElementById('editor-title').textContent = filePath.split('/').pop();
+  document.getElementById('editor-panel').classList.add('open');
+}
+
+function closeEditor() {
+  document.getElementById('editor-panel').classList.remove('open');
+  editingPath = null;
+}
+
+function togglePreview() {
+  const content = document.getElementById('editor').value;
+  document.getElementById('preview-title').textContent = editingPath ? editingPath.split('/').pop() : '';
+  document.getElementById('preview-content').innerHTML = renderMarkdown(content);
+  document.getElementById('preview-panel').classList.add('open');
+}
+
+function closePreview() {
+  document.getElementById('preview-panel').classList.remove('open');
+}
+
+async function saveFile() {
+  if (!editingPath) return;
+  const content = document.getElementById('editor').value;
+  const data = await api('POST', '/api/file', { filePath: editingPath, content });
+  if (data.error) { showToast('저장 실패: ' + data.error); return; }
+  showToast('저장되었습니다 ✓');
+}
+
+function showNewFileModal() {
+  document.getElementById('newFileName').value = '';
+  document.getElementById('newFileModal').classList.add('open');
+  setTimeout(() => document.getElementById('newFileName').focus(), 100);
+}
+
+function showNewFolderModal() {
+  document.getElementById('newFolderName').value = '';
+  document.getElementById('newFolderModal').classList.add('open');
+  setTimeout(() => document.getElementById('newFolderName').focus(), 100);
+}
+
+function showRenameModal(itemPath, name) {
+  renamingPath = itemPath;
+  document.getElementById('renameInput').value = name;
+  document.getElementById('renameModal').classList.add('open');
+  setTimeout(() => { const el = document.getElementById('renameInput'); el.focus(); el.select(); }, 100);
+}
+
+function showDeleteModal(itemPath, name, isDir) {
+  deletingPath = itemPath;
+  document.getElementById('deleteMsg').textContent = `"${name}"${isDir ? ' 폴더와 모든 내용' : ''}을 삭제하시겠습니까?`;
+  document.getElementById('deleteModal').classList.add('open');
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+
+async function createFile() {
+  const name = document.getElementById('newFileName').value.trim();
+  if (!name) return;
+  const filePath = currentPath ? `${currentPath}/${name}` : name;
+  const data = await api('POST', '/api/file', { filePath, content: '' });
+  closeModal('newFileModal');
+  if (data.error) { showToast('생성 실패: ' + data.error); return; }
+  showToast('파일이 생성되었습니다');
+  await loadDirectory(currentPath);
+  openEditor(filePath);
+}
+
+async function createFolder() {
+  const name = document.getElementById('newFolderName').value.trim();
+  if (!name) return;
+  const dirPath = currentPath ? `${currentPath}/${name}` : name;
+  const data = await api('POST', '/api/mkdir', { dirPath });
+  closeModal('newFolderModal');
+  if (data.error) { showToast('생성 실패: ' + data.error); return; }
+  showToast('폴더가 생성되었습니다');
+  loadDirectory(currentPath);
+}
+
+async function doRename() {
+  const newName = document.getElementById('renameInput').value.trim();
+  if (!newName || !renamingPath) return;
+  const dir = renamingPath.includes('/') ? renamingPath.substring(0, renamingPath.lastIndexOf('/')) : '';
+  const newPath = dir ? `${dir}/${newName}` : newName;
+  const data = await api('POST', '/api/rename', { oldPath: renamingPath, newPath });
+  closeModal('renameModal');
+  if (data.error) { showToast('변경 실패: ' + data.error); return; }
+  showToast('이름이 변경되었습니다');
+  loadDirectory(currentPath);
+}
+
+async function doDelete() {
+  if (!deletingPath) return;
+  const data = await api('DELETE', `/api/delete?path=${encodeURIComponent(deletingPath)}`);
+  closeModal('deleteModal');
+  if (data.error) { showToast('삭제 실패: ' + data.error); return; }
+  showToast('삭제되었습니다');
+  loadDirectory(currentPath);
+}
+
+function updateBreadcrumb() {
+  const bc = document.getElementById('breadcrumb');
+  const parts = currentPath ? currentPath.split('/') : [];
+  let html = `<span class="crumb ${!parts.length ? 'active' : ''}" onclick="loadDirectory('')">🏠 Vault</span>`;
+  let built = '';
+  parts.forEach((part, i) => {
+    built = built ? `${built}/${part}` : part;
+    const snap = built;
+    const isLast = i === parts.length - 1;
+    html += `<span class="crumb-sep">›</span><span class="crumb ${isLast ? 'active' : ''}" onclick="loadDirectory('${esc(snap)}')">${esc(part)}</span>`;
+  });
+  bc.innerHTML = html;
+  bc.scrollLeft = bc.scrollWidth;
+}
+
+function getFileIcon(name) {
+  const ext = name.split('.').pop().toLowerCase();
+  const icons = { md: '📝', txt: '📄', pdf: '📕', png: '🖼️', jpg: '🖼️', jpeg: '🖼️', gif: '🖼️', mp3: '🎵', mp4: '🎬', json: '📋', js: '⚙️', css: '🎨', html: '🌐' };
+  return icons[ext] || '📄';
+}
+
+function formatSize(bytes) {
+  if (bytes === undefined) return '';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function formatDate(iso) {
+  const d = new Date(iso);
+  return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`;
+}
+
+function esc(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// Simple Markdown renderer
+function renderMarkdown(md) {
+  let html = md
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    // Code blocks
+    .replace(/```[\w]*\n?([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
+    // Inline code
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    // Headers
+    .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+    .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+    .replace(/^# (.+)$/gm, '<h1>$1</h1>')
+    // Bold/Italic
+    .replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    // Strikethrough
+    .replace(/~~(.+?)~~/g, '<del>$1</del>')
+    // Blockquote
+    .replace(/^> (.+)$/gm, '<blockquote>$1</blockquote>')
+    // HR
+    .replace(/^---+$/gm, '<hr>')
+    // Task lists
+    .replace(/^- \[x\] (.+)$/gm, '<li class="task-item">✅ $1</li>')
+    .replace(/^- \[ \] (.+)$/gm, '<li class="task-item">⬜ $1</li>')
+    // Unordered lists
+    .replace(/^[-*+] (.+)$/gm, '<li>$1</li>')
+    // Ordered lists
+    .replace(/^\d+\. (.+)$/gm, '<li>$1</li>')
+    // Links
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>')
+    // Obsidian wikilinks
+    .replace(/\[\[([^\]]+)\]\]/g, '<span style="color:var(--accent)">[[</span>$1<span style="color:var(--accent)">]]</span>')
+    // Line breaks to paragraphs
+    .replace(/\n\n+/g, '</p><p>')
+    .replace(/\n/g, '<br>');
+  return `<p>${html}</p>`;
+}
+
+// Close modals on overlay click
+document.querySelectorAll('.modal-overlay').forEach(el => {
+  el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
+});
+
+// Init
+loadDirectory('');
+</script>
+</body>
+</html>

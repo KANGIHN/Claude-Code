@@ -1,0 +1,12 @@
+{
+  "name": "obsidian-mobile-manager",
+  "version": "1.0.0",
+  "description": "모바일에서 Obsidian vault 파일을 관리하는 웹 서버",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=14.0.0"
+  }
+}
