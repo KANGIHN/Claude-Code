@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-claude-manager",
+  "name": "Claude File Manager",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "description": "Claude AI로 Obsidian 파일을 대화형으로 관리합니다.",
+  "author": "Claude",
+  "isDesktopOnly": false
+}
