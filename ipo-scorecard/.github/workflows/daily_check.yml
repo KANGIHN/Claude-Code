@@ -1,0 +1,103 @@
+# ============================================================
+# daily_check.yml — GitHub Actions 자동 스케줄러
+#
+# 역할:
+#   - 매일 한국시간 18:00 (UTC 09:00)에 자동 실행
+#   - PC가 꺼져 있어도 GitHub 서버에서 실행되므로 완전 자동화
+#   - 신규 IPO 감지 → 스코어 계산 → 텔레그램 알림까지 무인 운영
+#
+# GitHub Secrets 설정 방법 (1회만):
+#   GitHub 저장소 → Settings → Secrets and variables → Actions
+#   → New repository secret 으로 아래 3개 등록
+#   - DART_API_KEY
+#   - TELEGRAM_BOT_TOKEN
+#   - TELEGRAM_CHAT_ID
+#
+# 수동 실행: Actions 탭 → daily-ipo-check → Run workflow
+# ============================================================
+
+name: Daily IPO Check
+
+on:
+  # 매일 KST 18:00 (UTC 09:00) 자동 실행
+  schedule:
+    - cron: '0 9 * * 1-5'   # 평일만 (월~금), 주말 제외
+
+  # 수동 실행 버튼 (테스트용)
+  workflow_dispatch:
+    inputs:
+      force_score:
+        description: '강제 스코어 재계산 (true/false)'
+        required: false
+        default: 'false'
+
+jobs:
+  daily-check:
+    name: IPO 데이터 수집 및 스코어 계산
+    runs-on: ubuntu-latest
+    timeout-minutes: 15   # 최대 15분 — 초과 시 자동 중단
+
+    steps:
+      # 1. 코드 체크아웃
+      - name: 코드 체크아웃
+        uses: actions/checkout@v4
+
+      # 2. Python 환경 설정
+      - name: Python 3.11 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: ipo-scorecard/requirements.txt
+
+      # 3. 의존성 설치
+      - name: 패키지 설치
+        run: |
+          pip install --upgrade pip
+          pip install -r ipo-scorecard/requirements.txt
+
+      # 4. DB 파일 복원 (이전 실행에서 저장한 아티팩트)
+      #    첫 실행 시에는 파일이 없으므로 오류 무시 (continue-on-error)
+      - name: DB 파일 복원
+        uses: actions/cache@v4
+        with:
+          path: ipo-scorecard/data/ipo_scorecard.db
+          key: ipo-db-${{ github.run_number }}
+          restore-keys: |
+            ipo-db-
+
+      # 5. 메인 스크립트 실행
+      - name: daily_check 실행
+        env:
+          DART_API_KEY:        ${{ secrets.DART_API_KEY }}
+          TELEGRAM_BOT_TOKEN:  ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:    ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          cd ipo-scorecard
+          python main.py check
+
+      # 6. DB 파일 아티팩트 저장 (다음 실행에서 복원)
+      - name: DB 아티팩트 업로드
+        uses: actions/upload-artifact@v4
+        if: always()   # 성공/실패 관계없이 저장
+        with:
+          name: ipo-database-${{ github.run_number }}
+          path: ipo-scorecard/data/ipo_scorecard.db
+          retention-days: 30   # 30일 보관
+
+      # 7. 실패 시 텔레그램 오류 알림
+      - name: 오류 알림
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          cd ipo-scorecard
+          python -c "
+          from notifier.telegram_bot import TelegramNotifier
+          n = TelegramNotifier()
+          n.send_error_alert(
+              'GitHub Actions daily_check 실패',
+              'Workflow: ${{ github.run_id }}'
+          )
+          "

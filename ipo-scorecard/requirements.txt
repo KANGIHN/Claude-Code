@@ -1,5 +1,6 @@
 # IPO 스코어카드 - 의존성 패키지
-# Phase 1: 데이터 수집, 스코어링, 알림
+
+# ── Phase 1: 데이터 수집, 스코어링, 알림 ─────────────────────
 requests>=2.31.0          # HTTP 클라이언트 (DART API 호출)
 python-dotenv>=1.0.0      # 환경변수 관리 (.env 파일)
 pykrx>=1.0.47             # KRX 시장 데이터 (KOSPI/KOSDAQ 지수)
@@ -10,8 +11,11 @@ pandas>=2.0.0             # 데이터 가공 및 계산
 python-telegram-bot>=20.7 # 텔레그램 봇 알림
 schedule>=1.2.0           # 로컬 실행 시 스케줄링
 
-# Phase 2에서 추가 예정
-# streamlit>=1.28.0       # 대시보드 UI
-# plotly>=5.18.0          # 인터랙티브 차트
-# scikit-learn>=1.3.0     # ML 모델 (데이터 300건+ 축적 후)
-# shap>=0.44.0            # 변수 중요도 해석
+# ── Phase 2: 시각화 대시보드 ─────────────────────────────────
+streamlit>=1.28.0         # 대시보드 UI (streamlit run dashboard/app.py)
+plotly>=5.18.0            # 인터랙티브 차트 (버블차트, 산점도, 히스토그램)
+statsmodels>=0.14.0       # 회귀선 추가 (plotly trendline="ols" 의존성)
+
+# ── Phase 3 예정: ML 모델 (데이터 300건+ 축적 후) ─────────────
+# scikit-learn>=1.3.0     # 머신러닝 모델 (XGBoost 대안)
+# shap>=0.44.0            # 변수 중요도 해석 (SHAP 값)
