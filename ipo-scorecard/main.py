@@ -7,12 +7,20 @@ main.py — IPO 스코어카드 메인 실행 진입점
   - 스케줄러: 매일 18시 자동 daily_check 실행
 
 사용법:
+  [Phase 1~2]
   python main.py check              # 오늘 신규 IPO 감지 + 시장 데이터 갱신
   python main.py score <회사명>      # 특정 종목 스코어 즉시 계산
   python main.py backtest           # 과거 데이터 전략 성과 분석
   python main.py history            # 스코어 이력 출력
   python main.py record <회사명> <시초가> <종가>  # 상장 결과 수동 기록
   python main.py run                # 스케줄러 실행 (백그라운드 운영)
+
+  [Phase 3 — ML]
+  python main.py ml-train           # ML 모델 학습 (수익률 30건+ 필요)
+  python main.py ml-predict <회사명> # ML + 스코어카드 통합 예측
+  python main.py ml-status          # 모델 상태 및 성능 확인
+  python main.py ml-optimize        # 스코어카드 배점 최적화 분석
+  python main.py ml-apply-weights   # 최적화된 배점을 config.py에 적용
 
 실행 흐름 (daily_check):
   1. 시장 데이터 갱신 (KOSPI/KOSDAQ)
@@ -376,6 +384,174 @@ def cmd_run(_args=None) -> None:
         time.sleep(60)
 
 
+# ── Phase 3: ML 명령어 ───────────────────────────────────────
+
+def cmd_ml_train(_args=None) -> None:
+    """
+    CLI: ml-train 명령 핸들러.
+    실제 수익률 데이터를 이용해 ML 모델을 학습합니다.
+    최소 30건의 actual_returns 기록이 필요합니다.
+    """
+    from ml.model import IPOMLModel
+    from ml.feature_engineering import prepare_training_data
+
+    print("ML 모델 학습을 시작합니다...")
+    try:
+        X, y, dates = prepare_training_data()
+        model = IPOMLModel()
+        meta = model.train(X, y, dates)
+
+        print("\n" + "=" * 44)
+        print("  ML 모델 학습 완료")
+        print("=" * 44)
+        print(f"  학습 데이터:   {meta['n_samples']}건")
+        print(f"  교차검증 R²:   {meta['reg_r2']:.3f}  (0.3+ 권장)")
+        print(f"  예측 오차:     ±{meta['reg_mae']:.1f}%  (MAE)")
+        print(f"  분류 정확도:   {meta['clf_accuracy']:.1%}")
+        print("=" * 44)
+
+        # R² 낮으면 경고
+        if meta["reg_r2"] < 0.1:
+            print("\n[경고] R²가 매우 낮습니다. 데이터를 더 축적한 후 재학습을 권장합니다.")
+        elif meta["reg_r2"] < 0.3:
+            print("\n[참고] R²가 다소 낮습니다. 참고용으로만 사용하세요.")
+        else:
+            print("\n[양호] 모델이 충분한 설명력을 가집니다.")
+
+        # 텔레그램 알림
+        _notifier.send_message(
+            f"[ML 모델 학습 완료]\n"
+            f"학습 데이터: {meta['n_samples']}건\n"
+            f"R²: {meta['reg_r2']:.3f} | MAE: {meta['reg_mae']:.1f}% | "
+            f"분류 정확도: {meta['clf_accuracy']:.1%}"
+        )
+
+    except ValueError as e:
+        print(f"\n[오류] {e}")
+        print("  tip: python main.py record 명령으로 상장 결과를 먼저 입력하세요.")
+
+
+def cmd_ml_predict(corp_name: str) -> None:
+    """
+    CLI: ml-predict 명령 핸들러.
+    스코어카드 + ML 모델 통합 예측을 출력합니다.
+
+    Args:
+        corp_name: 종목명 (부분 일치)
+    """
+    from db.database import _get_conn
+    from ml.model import IPOMLModel
+    from ml.shap_analysis import SHAPAnalyzer
+
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT i.*, d.* FROM ipos i "
+            "LEFT JOIN demand_forecast d ON d.ipo_id = i.id "
+            "WHERE i.corp_name LIKE ?",
+            (f"%{corp_name}%",)
+        ).fetchall()
+
+    if not rows:
+        print(f"'{corp_name}' 종목을 찾을 수 없습니다.")
+        return
+
+    ipo_data   = dict(rows[0])
+    market_ctx = _market.get_market_context()
+
+    # 스코어카드 결과
+    score_result = _scorer.calculate_score(ipo_data, market_ctx)
+    report = _scorer.generate_report(ipo_data["corp_name"], score_result, ipo_data)
+    print(report)
+
+    # ML 예측
+    model      = IPOMLModel()
+    ml_result  = model.predict(ipo_data, market_ctx)
+    shap_analyzer = SHAPAnalyzer(model)
+
+    print("\n" + "=" * 44)
+    print("  ML 예측 결과")
+    print("=" * 44)
+    print(f"  예측 시초가 수익률: {ml_result['predicted_return']:+.1f}%"
+          if ml_result["predicted_return"] is not None else "  예측 불가 (모델 미학습)")
+    print(f"  양수 수익률 확률:   {ml_result['positive_probability']:.0%}"
+          if ml_result["positive_probability"] is not None else "")
+    print(f"  ML 판단:            {ml_result['ml_decision']}")
+    print(f"  신뢰도:             {ml_result['confidence']}")
+    print(f"  모델 기준일:        {ml_result['model_version'] or '-'}")
+    print("=" * 44)
+
+    # SHAP 근거 설명
+    if model.is_trained:
+        explanation = shap_analyzer.explain_single(ipo_data, market_ctx)
+        print(f"\n{explanation}")
+
+    # 스코어카드 vs ML 종합 판단
+    if ml_result["predicted_return"] is not None:
+        scorecard_score = score_result["total_score"]
+        ml_prob = ml_result["positive_probability"] or 0
+
+        print("\n[종합 판단]")
+        if scorecard_score >= 60 and ml_prob >= 0.60:
+            print("  스코어카드 + ML 모두 긍정적 → 참여 권장")
+        elif scorecard_score >= 60 and ml_prob < 0.45:
+            print("  스코어카드는 긍정, ML은 부정 → 소액 균등만 권장")
+        elif scorecard_score < 60 and ml_prob >= 0.65:
+            print("  스코어카드는 부정, ML은 긍정 → 신중히 검토")
+        else:
+            print("  스코어카드 + ML 모두 부정적 → 패스 권장")
+
+
+def cmd_ml_status(_args=None) -> None:
+    """CLI: ml-status 명령 핸들러. 모델 학습 상태와 성능을 출력합니다."""
+    from ml.model import IPOMLModel
+    model = IPOMLModel()
+    print("\n" + "=" * 44)
+    print("  ML 모델 상태")
+    print("=" * 44)
+    print(model.get_status())
+    print("=" * 44 + "\n")
+
+
+def cmd_ml_optimize(_args=None) -> None:
+    """CLI: ml-optimize 명령 핸들러. 스코어카드 배점 최적화를 분석합니다."""
+    from ml.weight_optimizer import WeightOptimizer
+    optimizer = WeightOptimizer()
+    report = optimizer.suggest_update()
+    print(report)
+
+    # 텔레그램으로 최적화 리포트 발송
+    _notifier.send_message(f"[배점 최적화 분석]\n{report}")
+
+
+def cmd_ml_apply_weights(_args=None) -> None:
+    """
+    CLI: ml-apply-weights 명령 핸들러.
+    최적화된 배점을 config.py에 실제 적용합니다.
+    적용 전 반드시 ml-optimize 결과를 확인하세요.
+    """
+    from ml.weight_optimizer import WeightOptimizer
+    optimizer = WeightOptimizer()
+
+    print("배점 최적화 계산 중...")
+    try:
+        result = optimizer.optimize()
+        optimized = result["optimized_weights"]
+        comparison = optimizer.compare_with_current(optimized)
+
+        print("\n현재 배점 vs 최적 배점:")
+        print(comparison.to_string(index=False))
+
+        confirm = input("\n이 배점으로 config.py를 수정하시겠습니까? (yes/no): ").strip().lower()
+        if confirm == "yes":
+            optimizer.apply_suggested(optimized)
+            print("완료. 다음 스코어 계산부터 새 배점이 적용됩니다.")
+        else:
+            print("취소되었습니다.")
+
+    except Exception as e:
+        print(f"[오류] {e}")
+
+
 def main() -> None:
     """CLI 인터페이스를 정의하고 명령을 디스패치합니다."""
     # 설정 검증
@@ -394,18 +570,27 @@ def main() -> None:
 명령어 예시:
   python main.py check                          # 오늘 신규 IPO 감지
   python main.py score "에이비씨"               # 특정 종목 스코어 계산
-  python main.py record "에이비씨" 25000 23000  # 상장 결과 기록 (시초가 종가)
+  python main.py record "에이비씨" 25000 23000  # 상장 결과 기록
   python main.py backtest                       # 전략 성과 분석
   python main.py history                        # 스코어 이력 보기
   python main.py run                            # 자동 스케줄러 실행
+  python main.py ml-train                       # ML 모델 학습
+  python main.py ml-predict "에이비씨"          # ML + 스코어카드 통합 예측
+  python main.py ml-status                      # 모델 상태 확인
+  python main.py ml-optimize                    # 배점 최적화 분석
+  python main.py ml-apply-weights               # 배점 config.py에 적용
         """,
     )
     subparsers = parser.add_subparsers(dest="command", help="실행할 명령")
 
-    subparsers.add_parser("check",    help="신규 IPO 감지 및 시장 데이터 갱신")
-    subparsers.add_parser("backtest", help="과거 데이터 전략 성과 분석")
-    subparsers.add_parser("history",  help="스코어 이력 출력")
-    subparsers.add_parser("run",      help="자동 스케줄러 시작 (매일 18:00)")
+    subparsers.add_parser("check",            help="신규 IPO 감지 및 시장 데이터 갱신")
+    subparsers.add_parser("backtest",         help="과거 데이터 전략 성과 분석")
+    subparsers.add_parser("history",          help="스코어 이력 출력")
+    subparsers.add_parser("run",              help="자동 스케줄러 시작 (매일 18:00)")
+    subparsers.add_parser("ml-train",         help="ML 모델 학습 (수익률 30건+ 필요)")
+    subparsers.add_parser("ml-status",        help="ML 모델 상태 확인")
+    subparsers.add_parser("ml-optimize",      help="스코어카드 배점 최적화 분석")
+    subparsers.add_parser("ml-apply-weights", help="최적화된 배점을 config.py에 적용")
 
     score_p = subparsers.add_parser("score", help="특정 종목 스코어 즉시 계산")
     score_p.add_argument("corp_name", help="회사명 (부분 일치 검색)")
@@ -415,13 +600,20 @@ def main() -> None:
     record_p.add_argument("open_price",  type=int, help="시초가 (원)")
     record_p.add_argument("close_price", type=int, help="종가 (원)")
 
+    ml_predict_p = subparsers.add_parser("ml-predict", help="ML + 스코어카드 통합 예측")
+    ml_predict_p.add_argument("corp_name", help="회사명 (부분 일치)")
+
     args = parser.parse_args()
 
     dispatch = {
-        "check":    cmd_check,
-        "backtest": cmd_backtest,
-        "history":  cmd_history,
-        "run":      cmd_run,
+        "check":            cmd_check,
+        "backtest":         cmd_backtest,
+        "history":          cmd_history,
+        "run":              cmd_run,
+        "ml-train":         cmd_ml_train,
+        "ml-status":        cmd_ml_status,
+        "ml-optimize":      cmd_ml_optimize,
+        "ml-apply-weights": cmd_ml_apply_weights,
     }
 
     if args.command in dispatch:
@@ -430,6 +622,8 @@ def main() -> None:
         cmd_score(args.corp_name)
     elif args.command == "record":
         cmd_record(args.corp_name, args.open_price, args.close_price)
+    elif args.command == "ml-predict":
+        cmd_ml_predict(args.corp_name)
     else:
         parser.print_help()
 

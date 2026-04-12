@@ -1,0 +1,96 @@
+# ============================================================
+# monthly_retrain.yml — 월간 ML 모델 자동 재학습
+#
+# 역할:
+#   - 매월 1일 새벽 2시 (KST) 자동 재학습
+#   - 새로 쌓인 실제 수익률 데이터로 모델 갱신
+#   - 학습 결과 (R², MAE, 배점 최적화 제안) 텔레그램으로 보고
+#
+# 조건:
+#   - 실제 수익률 기록이 30건 이상일 때만 실행 (30건 미만이면 스킵)
+#   - 직전 달 대비 성능이 하락하면 경고 알림
+# ============================================================
+
+name: Monthly ML Retrain
+
+on:
+  schedule:
+    - cron: '0 17 1 * *'    # 매월 1일 UTC 17:00 (KST 02:00)
+
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '샘플 부족해도 강제 학습 (true/false)'
+        required: false
+        default: 'false'
+
+jobs:
+  retrain:
+    name: ML 모델 재학습 및 배점 최적화 검토
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v4
+
+      - name: Python 3.11 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: ipo-scorecard/requirements.txt
+
+      - name: 패키지 설치 (ML 포함)
+        run: |
+          pip install --upgrade pip
+          pip install -r ipo-scorecard/requirements.txt
+          pip install scikit-learn xgboost shap joblib || true
+
+      - name: DB 파일 복원
+        uses: actions/cache@v4
+        with:
+          path: ipo-scorecard/data/ipo_scorecard.db
+          key: ipo-db-${{ github.run_number }}
+          restore-keys: |
+            ipo-db-
+
+      - name: ML 모델 재학습
+        env:
+          DART_API_KEY:        ${{ secrets.DART_API_KEY }}
+          TELEGRAM_BOT_TOKEN:  ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:    ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          cd ipo-scorecard
+          python main.py ml-train
+
+      - name: 배점 최적화 분석
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          cd ipo-scorecard
+          python main.py ml-optimize
+
+      - name: 학습된 모델 아티팩트 저장
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ml-models-${{ github.run_number }}
+          path: |
+            ipo-scorecard/ml/models/
+            ipo-scorecard/data/ipo_scorecard.db
+          retention-days: 90
+
+      - name: 학습 실패 알림
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          cd ipo-scorecard
+          python -c "
+          from notifier.telegram_bot import TelegramNotifier
+          n = TelegramNotifier()
+          n.send_error_alert('월간 ML 재학습 실패', 'monthly_retrain workflow')
+          "

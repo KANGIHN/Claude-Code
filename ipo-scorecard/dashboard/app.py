@@ -499,6 +499,182 @@ def render_backtest_tab(df: pd.DataFrame) -> None:
         st.plotly_chart(fig6, use_container_width=True)
 
 
+# ── 탭 4: ML 예측 (Phase 3) ──────────────────────────────────
+def render_ml_tab(df: pd.DataFrame) -> None:
+    """
+    탭 4: ML 예측
+    - 모델 상태 및 성능 지표
+    - 변수 중요도 차트 (SHAP 또는 feature_importances_)
+    - 스코어카드 vs ML 예측 비교
+    - 배점 최적화 제안
+    """
+    st.subheader("ML 예측 모델 현황")
+
+    # 모델 로드 시도
+    try:
+        from ml.model import IPOMLModel
+        from ml.shap_analysis import SHAPAnalyzer
+        from ml.weight_optimizer import WeightOptimizer
+        model = IPOMLModel()
+    except ImportError:
+        st.warning(
+            "ML 패키지가 설치되지 않았습니다.\n"
+            "`pip install scikit-learn xgboost shap joblib` 후 재실행하세요."
+        )
+        return
+
+    # ── 모델 상태 ──────────────────────────────────────────────
+    if not model.is_trained:
+        st.info(
+            "ML 모델이 아직 학습되지 않았습니다.\n\n"
+            "학습 조건: 실제 수익률 기록 30건 이상\n"
+            "학습 명령: `python main.py ml-train`"
+        )
+        # 현재 수익률 기록 수 표시
+        n_returns = df["open_return_pct"].notna().sum() if not df.empty else 0
+        st.metric("현재 수익률 기록", f"{n_returns}건", f"목표: 30건 ({max(0, 30-n_returns)}건 더 필요)")
+        return
+
+    # 학습된 모델 지표
+    meta = model.meta
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("학습 데이터",  f"{meta.get('n_samples', 0)}건")
+    col2.metric("회귀 R²",     f"{meta.get('reg_r2', 0):.3f}",
+                help="0.3 이상이면 유의미")
+    col3.metric("예측 오차",    f"±{meta.get('reg_mae', 0):.1f}%",
+                help="MAE — 낮을수록 정확")
+    col4.metric("분류 정확도",  f"{meta.get('clf_accuracy', 0):.1%}",
+                help="참여/패스 이진 분류")
+
+    st.caption(f"최종 학습일: {meta.get('trained_at', '-')}")
+    st.markdown("---")
+
+    # ── 변수 중요도 차트 ───────────────────────────────────────
+    st.subheader("변수 중요도")
+    st.caption("각 변수가 예측에 얼마나 기여하는지 (SHAP 또는 모델 내장 중요도)")
+
+    shap_analyzer = SHAPAnalyzer(model)
+    importance_df = shap_analyzer.get_feature_importance()
+
+    if not importance_df.empty:
+        korean_names = {
+            "institutional_competition":  "기관 경쟁률",
+            "lockup_ratio":               "의무확약 비율",
+            "float_ratio":                "유통가능 물량",
+            "offer_price_position":       "공모가 위치",
+            "kosdaq_5d_momentum":         "KOSDAQ 5일 모멘텀",
+            "lockup_to_float_ratio":      "확약/유통 비율",
+            "log_competition":            "경쟁률(로그)",
+            "market_sign":                "시장 방향",
+            "sector_recent_avg_return":   "업종 최근 수익률",
+            "kospi_5d_momentum":          "KOSPI 5일 모멘텀",
+            "kosdaq_change_pct":          "KOSDAQ 전일 등락",
+            "listing_weekday":            "상장 요일",
+        }
+        importance_df["feature_kr"] = importance_df["feature"].map(
+            lambda x: korean_names.get(x, x)
+        )
+
+        fig_imp = px.bar(
+            importance_df.head(10),
+            x="importance",
+            y="feature_kr",
+            orientation="h",
+            color="mean_impact",
+            color_continuous_scale="RdBu",
+            color_continuous_midpoint=0,
+            labels={
+                "importance":  "중요도 (|SHAP|)",
+                "feature_kr":  "변수",
+                "mean_impact": "평균 영향 방향",
+            },
+            height=380,
+            title="상위 10개 변수 중요도",
+        )
+        fig_imp.update_layout(
+            plot_bgcolor="white",
+            yaxis=dict(autorange="reversed"),
+        )
+        st.plotly_chart(fig_imp, use_container_width=True)
+    else:
+        st.info("변수 중요도를 계산하려면 `pip install shap` 후 재실행하세요.")
+
+    st.markdown("---")
+
+    # ── 스코어카드 vs ML 비교 ──────────────────────────────────
+    valid_df = df.dropna(subset=["total_score", "open_return_pct"])
+    if not valid_df.empty and model.is_trained:
+        st.subheader("스코어카드 vs ML 예측 정확도 비교")
+
+        from ml.feature_engineering import prepare_training_data
+        try:
+            X, y_true, _ = prepare_training_data()
+            y_pred = model.regressor.predict(
+                model.imputer.transform(X)
+            )
+
+            from sklearn.metrics import r2_score, mean_absolute_error
+            ml_r2  = r2_score(y_true, y_pred)
+            ml_mae = mean_absolute_error(y_true, y_pred)
+
+            # 스코어카드 MAE (total_score를 선형 변환해 수익률로 근사)
+            sc_scores   = valid_df["total_score"].values
+            sc_pred_ret = (sc_scores - 50) * 1.5   # 단순 선형 근사
+            sc_mae = mean_absolute_error(
+                valid_df["open_return_pct"].values, sc_pred_ret
+            )
+
+            comp_df = pd.DataFrame({
+                "모델":  ["스코어카드 (참고)", "ML 모델"],
+                "R²":    ["-", f"{ml_r2:.3f}"],
+                "MAE":   [f"±{sc_mae:.1f}%", f"±{ml_mae:.1f}%"],
+            })
+            st.table(comp_df)
+        except Exception:
+            st.info("비교 분석을 위한 데이터가 부족합니다.")
+
+    st.markdown("---")
+
+    # ── 배점 최적화 제안 ───────────────────────────────────────
+    st.subheader("스코어카드 배점 최적화")
+    st.caption("실제 수익률 데이터 기반으로 현재 배점이 최적인지 검토합니다.")
+
+    if st.button("배점 최적화 분석 실행"):
+        with st.spinner("분석 중..."):
+            try:
+                optimizer = WeightOptimizer()
+                result    = optimizer.optimize()
+                comparison = optimizer.compare_with_current(result["optimized_weights"])
+
+                st.dataframe(comparison, use_container_width=True)
+
+                # 시각화
+                fig_w = px.bar(
+                    comparison.melt(
+                        id_vars="변수",
+                        value_vars=["현재 배점", "최적 배점"],
+                        var_name="구분",
+                        value_name="배점",
+                    ),
+                    x="변수", y="배점", color="구분",
+                    barmode="group",
+                    color_discrete_map={"현재 배점": "#90CAF9", "최적 배점": "#A5D6A7"},
+                    height=350,
+                    title=f"현재 vs 최적 배점 비교 (R²={result['r2_score']:.3f}, {result['n_samples']}건 기반)",
+                )
+                fig_w.update_layout(plot_bgcolor="white")
+                st.plotly_chart(fig_w, use_container_width=True)
+
+                sig = comparison[comparison["차이"].abs() >= 10]
+                if sig.empty:
+                    st.success("현재 배점이 최적에 가깝습니다.")
+                else:
+                    st.warning(f"{len(sig)}개 항목에서 10점 이상 차이가 있습니다. `python main.py ml-apply-weights`로 적용 가능합니다.")
+
+            except Exception as e:
+                st.error(f"최적화 실패: {e}")
+
+
 # ── 메인 렌더링 ──────────────────────────────────────────────
 def main() -> None:
     """대시보드 메인 렌더링 함수."""
@@ -527,11 +703,12 @@ def main() -> None:
             f"수익률 기록 {with_returns}개"
         )
 
-    # 탭 구성
-    tab1, tab2, tab3 = st.tabs([
+    # 탭 구성 (Phase 3: ML 예측 탭 추가)
+    tab1, tab2, tab3, tab4 = st.tabs([
         "스코어보드",
         "이력 분석",
         "백테스트",
+        "ML 예측",
     ])
 
     with tab1:
@@ -542,6 +719,9 @@ def main() -> None:
 
     with tab3:
         render_backtest_tab(filtered_df)
+
+    with tab4:
+        render_ml_tab(filtered_df)
 
 
 if __name__ == "__main__":

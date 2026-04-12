@@ -16,6 +16,9 @@ streamlit>=1.28.0         # 대시보드 UI (streamlit run dashboard/app.py)
 plotly>=5.18.0            # 인터랙티브 차트 (버블차트, 산점도, 히스토그램)
 statsmodels>=0.14.0       # 회귀선 추가 (plotly trendline="ols" 의존성)
 
-# ── Phase 3 예정: ML 모델 (데이터 300건+ 축적 후) ─────────────
-# scikit-learn>=1.3.0     # 머신러닝 모델 (XGBoost 대안)
-# shap>=0.44.0            # 변수 중요도 해석 (SHAP 값)
+# ── Phase 3: ML 모델 (데이터 30건+ 부터 활성화) ──────────────
+scikit-learn>=1.3.0       # ML 모델 (Ridge, GradientBoosting)
+joblib>=1.3.0             # 모델 파일 저장/로드
+# 선택 설치 (성능 향상, 없어도 동작)
+# xgboost>=2.0.0          # XGBoost (pip install xgboost)
+# shap>=0.44.0            # SHAP 변수 중요도 (pip install shap)
